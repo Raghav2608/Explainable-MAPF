@@ -61,23 +61,26 @@ from ..core.graph import ExplicitGraph
 from ..core.trace import _Emitter
 from .space_time_astar import space_time_astar
 
+def mask_relaxed(paths, relaxed):
+    """Replace every cell inside a relaxed area with a token unique to
+    (agent, timestep). Equal tokens are then impossible across agents, so no
+    vertex or edge conflict can be reported on, or across, a relaxed node."""
+    if not relaxed:
+        return paths
+    return {
+        name: [("__relaxed__", name, t) if cell in relaxed else cell
+               for t, cell in enumerate(path)]
+        for name, path in paths.items()
+    }
 
 class _Node:
-    """A constraint-tree node: constraints, the plan they induce, and its cost.
-
-    ``conflicts`` is the tie-breaker. Among nodes of equal sum-of-costs the one
-    closest to being conflict-free is the one worth expanding, and preferring it
-    is what keeps CBS from breadth-first-ing through a plateau of equal-cost
-    nodes on corridor-heavy maps.
-    """
-
     __slots__ = ("constraints", "paths", "cost", "conflicts", "_expanded")
 
-    def __init__(self, constraints, paths):
+    def __init__(self, constraints, paths, relaxed=frozenset()):
         self.constraints: Dict[str, Constraints] = constraints
         self.paths: Dict[str, List] = paths
         self.cost = sum(len(p) - 1 for p in paths.values())
-        self.conflicts = count_conflicts(paths)
+        self.conflicts = count_conflicts(mask_relaxed(paths, relaxed))
 
 
 @register_solver("cbs")
@@ -247,6 +250,12 @@ class ConflictBasedSearch(MAPFSolver):
             allow_diagonals=problem.allow_diagonals,
         )
 
+@staticmethod
+def _relaxed_nodes(relaxed_areas) -> frozenset:
+    nodes = set()
+    for g in relaxed_areas or []:
+        nodes.update(g.nodes)
+    return frozenset(nodes)
 
 @register_solver("int-cbs")
 class InterventionCBS(MAPFSolver):
@@ -270,17 +279,20 @@ class InterventionCBS(MAPFSolver):
         heuristic=None,
         max_expansions: int = 10000,
         time_limit: Optional[float] = None,
+        relaxed_areas: List[ExplicitGraph] = []
     ):
         self.heuristic = heuristic
         self.max_expansions = max_expansions
         self.time_limit = time_limit
+        self.relaxed_areas = relaxed_areas
 
     def solve(
-        self, problem: MAPFProblem, observer: Optional[Observer] = None, relaxed_areas: List[ExplicitGraph] = []
+        self, problem: MAPFProblem, observer: Optional[Observer] = None
     ) -> Optional[Solution]:
         emit = _Emitter(observer)
         started = time.perf_counter()
         agents = list(problem.agents)
+        relaxed = _relaxed_nodes(self.relaxed_areas)
 
         # Root: plan every agent independently, with no constraints.
         root_constraints = {a.name: Constraints() for a in agents}
@@ -298,7 +310,8 @@ class InterventionCBS(MAPFSolver):
                 cost=len(path) - 1,
             )
 
-        root = _Node(root_constraints, root_paths)
+
+        root = _Node(root_constraints, root_paths,relaxed)
         emit("root", agents=[a.name for a in agents], cost=root.cost)
 
         counter = count()
@@ -325,7 +338,7 @@ class InterventionCBS(MAPFSolver):
                 paths={n: list(p) for n, p in node.paths.items()} if emit else None,
             )
 
-            conflict = find_first_conflict(node.paths)
+            conflict = find_first_conflict(mask_relaxed(node.paths, relaxed))
             if conflict is None:
                 solution = Solution(
                     paths=node.paths,
@@ -352,7 +365,7 @@ class InterventionCBS(MAPFSolver):
             )
 
             for agent_name in self._agents_to_constrain(conflict):
-                child = self._branch(problem, node, conflict, agent_name)
+                child = self._branch(problem, node, conflict, agent_name, relaxed)     
                 if child is not None:
                     emit(
                         "branch",
@@ -382,7 +395,12 @@ class InterventionCBS(MAPFSolver):
         return (conflict.a, conflict.b)
 
     def _branch(
-        self, problem: MAPFProblem, node: _Node, conflict: Conflict, agent_name: str
+        self, 
+        problem: MAPFProblem, 
+        node: _Node, 
+        conflict: Conflict, 
+        agent_name: str,
+        relaxed = frozenset()
     ) -> Optional[_Node]:
         """Create the child node that forbids ``agent_name`` from the conflict."""
         constraints = {n: c.copy() for n, c in node.constraints.items()}
@@ -403,7 +421,7 @@ class InterventionCBS(MAPFSolver):
             return None
         paths = dict(node.paths)
         paths[agent_name] = path
-        return _Node(constraints, paths)
+        return _Node(constraints, paths,relaxed)
 
     def _low_level(self, problem, start, goal, constraints):
         return space_time_astar(
