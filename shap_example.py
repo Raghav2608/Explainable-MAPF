@@ -1,7 +1,13 @@
 import itertools
 import math
 from pymapf import pymapf
-from pymapf.pymapf.core.graph import ExplicitGraph, naive_partition_into_k_components
+from pymapf.pymapf.core.graph import ExplicitGraph, naive_partition_into_k_components, Node
+from typing import Dict, List, Optional, Tuple
+import matplotlib.pyplot as plt
+import matplotlib.colors as mcolors
+from utils.visualisation_functions import visualize_regions_as_grid,visualize_regions
+from scenarios import SCENARIOS
+from pymapf.pymapf import viz
 
 # ---------------------------------------------------------
 # 1. Define 2D Obstacle Grid & Agents
@@ -26,182 +32,6 @@ AGENTS = [
     pymapf.Agent("a3", start=(0, 0), goal=(0, 1)),
     pymapf.Agent("a4", start=(0, 2), goal=(0, 0))
 ]
-
-
-from typing import Dict, List, Optional, Tuple
-import matplotlib.pyplot as plt
-import matplotlib.colors as mcolors
-from pymapf.pymapf.core.graph import Node,ExplicitGraph
-
-def visualize_regions(
-    graph: ExplicitGraph,
-    regions: List[ExplicitGraph],
-    ax: Optional[plt.Axes] = None,
-    show_labels: bool = True,
-    title: str = "Graph Partition Regions",
-) -> plt.Axes:
-    """Visualizes partitioned subgraph regions on an ExplicitGraph.
-
-    Colors nodes and internal edges by region, draws cut edges between regions
-    as dashed lines, and renders blocked nodes in black.
-
-    Args:
-        graph: The full parent ExplicitGraph.
-        regions: List of induced subgraphs returned by partition_into_k_components.
-        ax: Optional matplotlib Axes to draw onto.
-        show_labels: Whether to draw node IDs inside/next to vertices.
-        title: Plot title.
-    """
-    if ax is None:
-        _, ax = plt.subplots(figsize=(10, 7))
-
-    # Map each free node to its region index
-    node_to_region: Dict[Node, int] = {}
-    for idx, sub in enumerate(regions):
-        for node in sub.nodes:
-            node_to_region[node] = idx
-
-    # Use stored (y, x) positions or generate a simple force-directed layout
-    if graph.positions:
-        # Convert (y, x) -> (x, y) for standard matplotlib plotting
-        pos: Dict[Node, Tuple[float, float]] = {
-            n: (coords[1], coords[0]) for n, coords in graph.positions.items()
-        }
-    else:
-        pos = _fallback_layout(graph)
-
-    # Generate distinct colors for each region
-    cmap = plt.get_cmap("tab20" if len(regions) <= 20 else "hsv")
-    colors = [mcolors.to_hex(cmap(i / max(len(regions), 1))) for i in range(len(regions))]
-
-    # 1. Draw all edges (distinguishing internal edges vs. cross-region cut edges)
-    drawn_edges = set()
-    for u, v in graph.edges:
-        edge_key = (u, v) if not graph.is_undirected() else tuple(sorted((u, v), key=str))
-        if edge_key in drawn_edges or u not in pos or v not in pos:
-            continue
-        drawn_edges.add(edge_key)
-
-        x_vals = [pos[u][0], pos[v][0]]
-        y_vals = [pos[u][1], pos[v][1]]
-
-        r_u = node_to_region.get(u)
-        r_v = node_to_region.get(v)
-
-        if r_u is not None and r_u == r_v:
-            # Intra-region edge
-            ax.plot(x_vals, y_vals, color=colors[r_u], linewidth=2.0, zorder=1)
-        else:
-            # Cross-region transition edge (or edge touching a blocked node)
-            ax.plot(
-                x_vals,
-                y_vals,
-                color="#888888",
-                linestyle="--",
-                linewidth=1.0,
-                alpha=0.7,
-                zorder=1,
-            )
-
-    # 2. Draw nodes grouped by region
-    for idx, sub in enumerate(regions):
-        xs = [pos[n][0] for n in sub.nodes if n in pos]
-        ys = [pos[n][1] for n in sub.nodes if n in pos]
-        ax.scatter(
-            xs,
-            ys,
-            c=colors[idx],
-            s=180,
-            edgecolors="black",
-            linewidths=0.8,
-            label=f"Region {idx} (n={len(sub)})",
-            zorder=2,
-        )
-
-    # 3. Draw blocked nodes (if any) in black
-    blocked_nodes = [n for n in graph.nodes if not graph.is_free(n) and n in pos]
-    if blocked_nodes:
-        ax.scatter(
-            [pos[n][0] for n in blocked_nodes],
-            [pos[n][1] for n in blocked_nodes],
-            c="black",
-            marker="s",
-            s=160,
-            label="Blocked",
-            zorder=2,
-        )
-
-    # 4. Draw node labels
-    if show_labels:
-        for n, (x, y) in pos.items():
-            ax.text(
-                x,
-                y,
-                str(n),
-                fontsize=8,
-                ha="center",
-                va="center",
-                color="white" if n in blocked_nodes else "black",
-                fontweight="bold",
-                zorder=3,
-            )
-
-    # Invert y-axis if using grid coordinates (row 0 at top, matching GridMap)
-    if graph.positions:
-        ax.invert_yaxis()
-
-    ax.set_title(title)
-    ax.set_aspect("equal", adjustable="datalim")
-    if len(regions) <= 15:
-        ax.legend(loc="best", fontsize=8, framealpha=0.9)
-    plt.savefig("paritions.jpeg")
-    plt.tight_layout()
-    return ax
-
-
-def _fallback_layout(graph: ExplicitGraph, iterations: int = 50) -> Dict[Node, Tuple[float, float]]:
-    """Simple Fruchterman-Reingold style layout when graph.positions is empty."""
-    import math
-    import random
-
-    rng = random.Random(42)
-    nodes = graph.nodes
-    pos = {n: (rng.uniform(-1, 1), rng.uniform(-1, 1)) for n in nodes}
-    k = math.sqrt(1.0 / max(len(nodes), 1))
-
-    for step in range(iterations):
-        disp = {n: [0.0, 0.0] for n in nodes}
-        # Repulsion
-        for i, u in enumerate(nodes):
-            for v in nodes[i + 1 :]:
-                dx = pos[u][0] - pos[v][0]
-                dy = pos[u][1] - pos[v][1]
-                dist = math.hypot(dx, dy) or 1e-4
-                force = (k * k) / dist
-                disp[u][0] += (dx / dist) * force
-                disp[u][1] += (dy / dist) * force
-                disp[v][0] -= (dx / dist) * force
-                disp[v][1] -= (dy / dist) * force
-        # Attraction
-        for u, v in graph.edges:
-            dx = pos[u][0] - pos[v][0]
-            dy = pos[u][1] - pos[v][1]
-            dist = math.hypot(dx, dy) or 1e-4
-            force = (dist * dist) / k
-            disp[u][0] -= (dx / dist) * force
-            disp[u][1] -= (dy / dist) * force
-            disp[v][0] += (dx / dist) * force
-            disp[v][1] += (dy / dist) * force
-
-        temp = 0.1 * (1.0 - step / iterations)
-        for n in nodes:
-            dx, dy = disp[n]
-            dist = math.hypot(dx, dy) or 1e-4
-            pos[n] = (
-                pos[n][0] + (dx / dist) * min(dist, temp),
-                pos[n][1] + (dy / dist) * min(dist, temp),
-            )
-    return pos
 # ---------------------------------------------------------
 # 2. Solver Wrapper & Cost Metrics
 # ---------------------------------------------------------
@@ -267,6 +97,41 @@ def compute_shapley_blame(
     total_system_delay = v_cache[tuple(indices)]
     return shapley_scores, total_system_delay, graph_partitions
 
+from pathlib import Path
+def shapely_experiment(solver):
+    for name, scene in SCENARIOS.items():
+        if name != "dual_path_bypass":
+            continue
+        
+        GRID = scene["grid"]
+        AGENTS = scene["agents"]
+        sol, soc, ms = solve_instance(GRID, AGENTS, solver_name=solver)
+        blame, total_delay, partitions = compute_shapley_blame(GRID, AGENTS, solver_name=solver)
+    
+        out_dir = Path("diagrams") / solver / name
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        grid_path = out_dir / "partition_grid.jpeg"
+        gif_path = out_dir / "solution.gif"
+        blame_path = out_dir / "blame.txt"
+
+        # Format the summary and partition blame lines
+        lines = [
+            f"Scenario: {name}",
+            f"Solver: {solver.upper()} (valid={sol.is_valid()})",
+            f"  Sum-of-Costs: {soc} | Makespan: {ms} | Total Coordination Delay: {total_delay}",
+        ]
+        for partition_number, phi in blame.items():
+            lines.append(f"  Partition {partition_number} Blame (phi_{partition_number}): {phi:.2f} steps")
+
+        report_text = "\n".join(lines)
+
+        # Print to console and write to text file
+        print(f"\n{report_text}")
+        (blame_path).write_text(report_text + "\n", encoding="utf-8")
+        fig = viz.animate_solution(sol,pymapf.MAPFProblem(GRID,AGENTS))
+        ax = visualize_regions_as_grid(ExplicitGraph.from_grid(GRID),partitions,save_path=grid_path)
+        fig.save(gif_path)
 
 # ---------------------------------------------------------
 # 4. Run Solver Comparison & Blame Attribution
@@ -274,33 +139,5 @@ def compute_shapley_blame(
 if __name__ == "__main__":
     # solvers = ["cbs", "wcbs", "prioritized", "pibt", "lacam", "lns"]
     solvers = ["int-cbs"]
-
-    print("=== Multi-Solver Comparison ===")
-    for solver in solvers:
-        try:
-            sol, soc, ms = solve_instance(GRID, AGENTS, solver_name=solver)
-            blame, total_delay, partitions = compute_shapley_blame(GRID, AGENTS, solver_name=solver)
-            print(f"\nSolver: {solver.upper()} (vali d={sol.is_valid()})")
-            print(f"  Sum-of-Costs: {soc} | Makespan: {ms} | Total Coordination Delay: {total_delay}")
-            for parition_number, phi in blame.items():
-                print(f"Partition {parition_number} Blame (phi_{parition_number}): {phi:.2f} steps")
-        except Exception as e:
-            raise e
-            print(f"\nSolver {solver} skipped: {e}")
-
-    # Inspect CBS paths and optionally save a plot if pymapf[viz] is installed
-    cbs_problem = pymapf.MAPFProblem(GRID, AGENTS)
-    cbs_sol = pymapf.solve(cbs_problem, "cbs")
-    print("\n=== CBS Trajectories ===")
-    for name, path in cbs_sol.paths.items():
-        print(f"  {name}: {path}")
-
-    try:
-        from pymapf.pymapf import viz
-        fig = viz.animate_solution(cbs_sol, cbs_problem)
-        ax = visualize_regions(ExplicitGraph.from_grid(GRID),partitions)
-        fig.save("solution-movie.gif")
-        # viz.save(fig, "cbs_plan.png")
-        print("Saved plot to cbs_plan.png")
-    except ImportError:
-        pass
+    shapely_experiment("int-cbs")
+    

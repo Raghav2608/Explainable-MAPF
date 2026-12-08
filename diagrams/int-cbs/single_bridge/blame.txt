@@ -1,0 +1,8 @@
+Scenario: single_bridge
+Solver: INT-CBS (valid=True)
+  Sum-of-Costs: 25 | Makespan: 9 | Total Coordination Delay: 5.0
+  Partition 0 Blame (phi_0): 0.00 steps
+  Partition 1 Blame (phi_1): 0.00 steps
+  Partition 2 Blame (phi_2): 0.00 steps
+  Partition 3 Blame (phi_3): 1.00 steps
+  Partition 4 Blame (phi_4): 4.00 steps

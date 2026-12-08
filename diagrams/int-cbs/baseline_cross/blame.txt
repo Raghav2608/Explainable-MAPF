@@ -1,0 +1,8 @@
+Scenario: baseline_cross
+Solver: INT-CBS (valid=True)
+  Sum-of-Costs: 25 | Makespan: 10 | Total Coordination Delay: 12.0
+  Partition 0 Blame (phi_0): 8.50 steps
+  Partition 1 Blame (phi_1): 0.00 steps
+  Partition 2 Blame (phi_2): 0.00 steps
+  Partition 3 Blame (phi_3): 3.50 steps
+  Partition 4 Blame (phi_4): 0.00 steps
